@@ -139,6 +139,33 @@ fn the_window_is_drawn_on_the_processor_only_over_remote_desktop_without_a_gpu_o
 }
 
 #[test]
+fn software_frame_interval_respects_rdp_default_and_clamped_override() {
+    use super::software_frame_interval_for;
+    // Defaults: 30 FPS over Remote Desktop, 60 FPS locally.
+    assert!((software_frame_interval_for(true, None).as_secs_f32() - (1.0 / 30.0)).abs() < 1e-5);
+    assert!((software_frame_interval_for(false, None).as_secs_f32() - (1.0 / 60.0)).abs() < 1e-5);
+    // Valid explicit override.
+    assert!((software_frame_interval_for(true, Some("20")).as_secs_f32() - (1.0 / 20.0)).abs() < 1e-5);
+    // Clamped to 5..=60 FPS.
+    assert!((software_frame_interval_for(true, Some("1")).as_secs_f32() - (1.0 / 5.0)).abs() < 1e-5);
+    assert!((software_frame_interval_for(true, Some("240")).as_secs_f32() - (1.0 / 60.0)).abs() < 1e-5);
+    // Unparseable value falls back to default.
+    assert!((software_frame_interval_for(true, Some("fast")).as_secs_f32() - (1.0 / 30.0)).abs() < 1e-5);
+}
+
+#[test]
+fn updates_disabled_by_env_parses_truthy_values() {
+    use super::updates_disabled_by_env;
+    for truthy in ["1", "true", "TRUE", " yes ", "on"] {
+        assert!(updates_disabled_by_env(Some(truthy)), "{truthy:?} should disable updates");
+    }
+    for falsy in ["", "0", "false", "no", "off"] {
+        assert!(!updates_disabled_by_env(Some(falsy)), "{falsy:?} should keep updates enabled");
+    }
+    assert!(!updates_disabled_by_env(None));
+}
+
+#[test]
 fn the_window_and_windows_taskbar_icons_load_from_the_bundled_png() {
     let icon = eframe::icon_data::from_png_bytes(super::APP_ICON_PNG).expect("the bundled PNG decodes as the window icon");
     assert!(icon.width > 0 && icon.height > 0);

@@ -649,10 +649,26 @@ fn remote_session() -> bool {
 
 /// Frames a second the software renderer draws at most: nothing waits for a display there. A
 /// Remote Desktop session seldom shows more than thirty, and every frame beyond what it shows is
-/// drawn, encoded and queued for nothing.
+/// drawn, encoded and queued for nothing. `PDFCRAFT_SOFT_FPS` overrides the cap (clamped to
+/// 5..=60) so multi-session AVD hosts can tune frame pacing without rebuilding.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn software_frame_interval_for(remote: bool, raw_fps: Option<&str>) -> std::time::Duration {
+    let default_fps: u32 = if remote { 30 } else { 60 };
+    let fps = raw_fps
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .map_or(default_fps, |v| v.clamp(5, 60));
+    std::time::Duration::from_secs_f32(1.0 / (fps as f32))
+}
+
 #[cfg(target_os = "windows")]
 fn software_frame_interval(remote: bool) -> std::time::Duration {
-    std::time::Duration::from_secs_f32(1.0 / if remote { 30.0 } else { 60.0 })
+    software_frame_interval_for(remote, std::env::var("PDFCRAFT_SOFT_FPS").ok().as_deref())
+}
+
+/// Whether `PDFCRAFT_DISABLE_UPDATES` disables startup update checks (useful on managed AVD
+/// hosts so users are not prompted to overwrite a custom AVD build with an upstream release).
+fn updates_disabled_by_env(raw: Option<&str>) -> bool {
+    raw.is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
 }
 
 /// Runs the app drawn on the processor (src/soft), with the window and settings it would have had.
@@ -661,7 +677,12 @@ fn run_in_software(launch: Launch, started: Rc<Cell<bool>>, instance: Option<&si
     // Only the window and the settings file are taken; the renderer named here is never started.
     let native = native_options(launch.integrated(), eframe::Renderer::Glow);
     let remote = remote_session();
-    log::info!("renderer: software{}", if remote { " (Remote Desktop session)" } else { "" });
+    let frame_interval = software_frame_interval(remote);
+    log::info!(
+        "renderer: software{} (max {:.0} fps)",
+        if remote { " (Remote Desktop session)" } else { "" },
+        1.0 / frame_interval.as_secs_f32()
+    );
     // The software renderer's creation context can't carry the window as eframe's does
     // (`cc.winit_window()`), so it is handed to `app_creator` beside it.
     let handed: HandedWindow = Rc::default();
@@ -670,7 +691,7 @@ fn run_in_software(launch: Launch, started: Rc<Cell<bool>>, instance: Option<&si
         viewport: native.viewport,
         settings_file: native.persistence_path,
         clipboard_shortcuts: native.clipboard_shortcuts,
-        frame_interval: software_frame_interval(remote),
+        frame_interval,
         app_creator: app_creator(launch, started, instance, Some(handed)),
         window_created: Box::new(move |window| *slot.borrow_mut() = Some(std::sync::Arc::clone(window))),
     };
@@ -933,7 +954,8 @@ fn app_creator<'a>(
             }
             set_taskbar_icon(window);
         }
-        app.set_startup_update_check(!is_nightly());
+        let disable_updates = updates_disabled_by_env(std::env::var("PDFCRAFT_DISABLE_UPDATES").ok().as_deref());
+        app.set_startup_update_check(!is_nightly() && !disable_updates);
         app.printer_source = Some(pdfcraft_ui_egui::system_printers());
         app.two_sided_source = Some(pdfcraft_ui_egui::system_two_sided());
         app.os_key_store_ids = cfg!(any(target_os = "macos", target_os = "windows"));

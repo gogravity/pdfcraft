@@ -511,6 +511,12 @@ impl<'a> Running<'a> {
                     now = true;
                 }
             }
+            WindowEvent::ScaleFactorChanged { .. } => {
+                // Multi-DPI monitor moves and AVD reconnects with a new display scale must
+                // invalidate cached software tiles immediately so no stale scaled tiles remain.
+                self.painter.invalidate();
+                now = true;
+            }
             WindowEvent::Occluded(occluded) => {
                 self.info.occluded = Some(*occluded);
                 // Shown again (restored, or the session reconnected): the whole picture is drawn
